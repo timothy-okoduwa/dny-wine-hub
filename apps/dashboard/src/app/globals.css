@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+/*
+ * Open Runde font slot:
+ * Once you drop OpenRunde-Regular/Medium/Semibold/Bold.woff2 into
+ * apps/dashboard/public/fonts/, add the @font-face declarations here.
+ */
+
+@theme {
+  --color-canvas: #f5f6f7;
+  --color-surface: #ffffff;
+  --color-surface-muted: #eceef0;
+  --color-border: #d8dce0;
+  --color-border-strong: #bcc3ca;
+  --color-ink: #14171a;
+  --color-ink-muted: #525b65;
+  --color-wine: #6e1e3a;
+  --color-wine-hover: #58172e;
+  --color-wine-soft: #f6edf0;
+  --color-ok: #166534;
+  --color-ok-soft: #eaf5ee;
+  --color-warn: #92400e;
+  --color-warn-soft: #fef4e6;
+  --color-danger: #991b1b;
+  --color-danger-soft: #fdecec;
+
+  --font-sans: "Open Runde", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+html,
+body {
+  margin: 0;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-wine);
+  outline-offset: 2px;
+}

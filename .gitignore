@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+dist-electron/
+out/
+.next/
+release/
+*.tsbuildinfo
+
+# Backups
+firebase/backups/
+
+# Environment & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+*serviceAccount*.json
+*firebase-adminsdk*.json
+
+# Firebase emulator artifacts
+firebase/.firebase/
+firebase/emulator-data/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+pubsub-debug.log
+auth-debug.log
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

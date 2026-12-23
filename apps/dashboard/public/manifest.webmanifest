@@ -1,0 +1,18 @@
+{
+  "name": "DNY Wine Hub — Owner Dashboard",
+  "short_name": "DNY Owner",
+  "description": "Live sales, inventory, profit reports, and staff management for DNY Wine Hub.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F5F6F7",
+  "theme_color": "#6E1E3A",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

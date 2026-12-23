@@ -1,0 +1,426 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Nigerian Wine & Drinks Supermarket POS System (DNY Wine Hub)
+    //
+    // Collection: users/{uid}
+    // Document ID: Firebase Auth UID
+    // Fields:
+    //   - name: string (required, 1..100 chars)
+    //   - role: 'owner' | 'cashier' (required)
+    //   - active: bool (required; false revokes all access except own get)
+    //   - email: string (optional, 3..254 chars)
+    //   - pinHash: string (optional, 1..256 chars)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: products/{productId}
+    // Fields:
+    //   - name: string (required, 1..150 chars)
+    //   - category: string (required, 1..80 chars)
+    //   - size: string (required, 0..50 chars)
+    //   - barcode: string (required, 0..64 chars)
+    //   - sellPrice: int (required, kobo, >= 0)
+    //   - stock: int (required, may go negative for offline out-of-stock sales)
+    //   - lowStockAt: int (required, >= 0)
+    //   - packs: list of {name, barcode, units, price} (required, <= 20 items)
+    //   - active: bool (required)
+    //   - soldOutOfStock: bool (optional)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: productCosts/{productId}
+    // Owner-only sensitive cost/margin data (flexible map, <= 20 keys).
+    //
+    // Collection: sales/{saleId}
+    // Fields:
+    //   - receiptNo: string (required, "<TILL>-<6+ digits>")
+    //   - tillId: string (required, 1..8 uppercase alphanumeric)
+    //   - items: list (required, 1..200 items)
+    //   - subtotal: int (optional, kobo, >= 0)
+    //   - total: int (required, kobo, >= 0)
+    //   - discount: int (required, kobo, >= 0)
+    //   - payments: list (required, 1..10 items)
+    //   - change: int (required, kobo, >= 0)
+    //   - cashierId: string (required, matches auth.uid on create, immutable)
+    //   - cashierName: string (optional, 1..100 chars)
+    //   - shiftId: string (required, 1..128 chars)
+    //   - createdAt: timestamp (required, immutable)
+    //   - status: 'completed' | 'void' (required; created as 'completed')
+    //   - dayKey: string (required, yyyy-mm-dd)
+    //   - hasOutOfStockItem: bool (optional)
+    //   - voidedBy: string (optional, set only by owner on void)
+    //   - voidedAt: timestamp (optional, set only by owner on void)
+    //   - voidReason: string (optional, 1..300 chars, set only by owner on void)
+    //
+    // Collection: stockMovements/{movementId} (append-only ledger)
+    // Fields:
+    //   - productId: string (required, 1..128 chars)
+    //   - productName: string (optional, 1..150 chars)
+    //   - change: int (required; cashiers: < 0 for 'sale', > 0 for 'restock')
+    //   - reason: 'sale' | 'restock' | 'breakage' | 'correction' | 'void'
+    //   - by: string (required, matches auth.uid)
+    //   - at: timestamp (required)
+    //   - note: string (optional, 0..300 chars)
+    //   - saleId: string (optional, 1..128 chars)
+    //
+    // Collection: dailySummaries/{dayKey} (doc ID: yyyy-mm-dd)
+    // Fields:
+    //   - total: int (required, >= 0)
+    //   - count: int (required, >= 0)
+    //   - Additional breakdown/timestamp counters updated via increment() (<= 25 keys)
+    //
+    // Collection: shifts/{shiftId}
+    // Fields:
+    //   - tillId: string (required, 1..8 uppercase alphanumeric, immutable)
+    //   - cashierId: string (required, matches auth.uid on create, immutable)
+    //   - cashierName: string (required, 1..100 chars)
+    //   - openingCash: int (required, kobo, >= 0, immutable for cashiers)
+    //   - expectedCash: int (optional, kobo, >= 0)
+    //   - countedCash: int (optional, kobo, >= 0)
+    //   - difference: int (optional, kobo)
+    //   - openedAt: timestamp (required, immutable)
+    //   - closedAt: timestamp (optional)
+    //   - status: 'open' | 'closed' (required; created as 'open')
+    //   - notes: string (optional, 0..500 chars)
+    //
+    // Collection: settings/{docId} (read: active users, write: owner)
+    // Collection: tills/{tillId} (read: active users, write: owner)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function userDoc() {
+      return get(userDocPath(request.auth.uid));
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && exists(userDocPath(request.auth.uid))
+        && userDoc().data.active == true;
+    }
+
+    function isOwner() {
+      return isActiveUser() && userDoc().data.role == 'owner';
+    }
+
+    function isCashier() {
+      return isActiveUser() && userDoc().data.role == 'cashier';
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidDayKey(dayKey) {
+      return dayKey is string && dayKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTillId(tillId) {
+      return tillId is string && tillId.matches('^[A-Z0-9]{1,8}$');
+    }
+
+    function isValidReceiptNo(receiptNo) {
+      return receiptNo is string && receiptNo.matches('^[A-Z0-9]{1,8}-\\d{6,}$');
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['name', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'role', 'active', 'email', 'pinHash', 'createdAt', 'updatedAt'])
+        && isValidString(data.name, 1, 100)
+        && data.role in ['owner', 'cashier']
+        && data.active is bool
+        && isOptionalString(data, 'email', 3, 254)
+        && isOptionalString(data, 'pinHash', 1, 256)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'name', 'category', 'size', 'barcode',
+          'sellPrice', 'stock', 'lowStockAt', 'packs',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'category', 'size', 'barcode',
+          'sellPrice', 'stock', 'lowStockAt', 'packs',
+          'active', 'soldOutOfStock', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.name, 1, 150)
+        && isValidString(data.category, 1, 80)
+        && isValidString(data.size, 0, 50)
+        && isValidString(data.barcode, 0, 64)
+        && data.sellPrice is int && data.sellPrice >= 0 && data.sellPrice <= 1000000000
+        && data.stock is int && data.stock >= -1000000 && data.stock <= 10000000
+        && data.lowStockAt is int && data.lowStockAt >= 0 && data.lowStockAt <= 1000000
+        // Note: CEL has no list loop; individual pack maps are enforced client-side.
+        && data.packs is list && data.packs.size() <= 20
+        && data.active is bool
+        && (!('soldOutOfStock' in data) || data.soldOutOfStock is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSale(data) {
+      return data.keys().hasAll([
+          'receiptNo', 'tillId', 'items', 'total', 'discount',
+          'payments', 'change', 'cashierId', 'shiftId',
+          'createdAt', 'status', 'dayKey'
+        ])
+        && data.keys().hasOnly([
+          'receiptNo', 'tillId', 'items', 'subtotal', 'total', 'discount',
+          'payments', 'change', 'cashierId', 'cashierName', 'shiftId',
+          'createdAt', 'status', 'dayKey', 'hasOutOfStockItem',
+          'voidedBy', 'voidedAt', 'voidReason'
+        ])
+        && isValidReceiptNo(data.receiptNo)
+        && isValidTillId(data.tillId)
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && (!('subtotal' in data) || (data.subtotal is int && data.subtotal >= 0 && data.subtotal <= 10000000000))
+        && data.total is int && data.total >= 0 && data.total <= 10000000000
+        && data.discount is int && data.discount >= 0 && data.discount <= 10000000000
+        && data.payments is list && data.payments.size() > 0 && data.payments.size() <= 10
+        && data.change is int && data.change >= 0 && data.change <= 10000000000
+        && isValidString(data.cashierId, 1, 128)
+        && isOptionalString(data, 'cashierName', 1, 100)
+        && isValidString(data.shiftId, 1, 128)
+        && data.createdAt is timestamp
+        && data.status in ['completed', 'void']
+        && isValidDayKey(data.dayKey)
+        && (!('hasOutOfStockItem' in data) || data.hasOutOfStockItem is bool)
+        && isOptionalString(data, 'voidedBy', 1, 128)
+        && (!('voidedAt' in data) || data.voidedAt is timestamp)
+        && isOptionalString(data, 'voidReason', 1, 300);
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll(['productId', 'change', 'reason', 'by', 'at'])
+        && data.keys().hasOnly(['productId', 'productName', 'change', 'reason', 'by', 'at', 'note', 'saleId'])
+        && isValidString(data.productId, 1, 128)
+        && isOptionalString(data, 'productName', 1, 150)
+        && data.change is int && data.change >= -1000000 && data.change <= 1000000
+        && data.reason in ['sale', 'restock', 'breakage', 'correction', 'void']
+        && isValidString(data.by, 1, 128)
+        && data.at is timestamp
+        && isOptionalString(data, 'note', 0, 300)
+        && isOptionalString(data, 'saleId', 1, 128);
+    }
+
+    function isValidDailySummary(data) {
+      return data.keys().hasAll(['total', 'count'])
+        && data.keys().size() <= 25
+        && data.total is int && data.total >= 0
+        && data.count is int && data.count >= 0;
+    }
+
+    function isValidShift(data) {
+      return data.keys().hasAll([
+          'tillId', 'cashierId', 'cashierName',
+          'openingCash', 'openedAt', 'status'
+        ])
+        && data.keys().hasOnly([
+          'tillId', 'cashierId', 'cashierName',
+          'openingCash', 'expectedCash', 'countedCash', 'difference',
+          'openedAt', 'closedAt', 'status', 'notes'
+        ])
+        && isValidTillId(data.tillId)
+        && isValidString(data.cashierId, 1, 128)
+        && isValidString(data.cashierName, 1, 100)
+        && data.openingCash is int && data.openingCash >= 0 && data.openingCash <= 10000000000
+        && (!('expectedCash' in data) || (data.expectedCash is int && data.expectedCash >= 0 && data.expectedCash <= 10000000000))
+        && (!('countedCash' in data) || (data.countedCash is int && data.countedCash >= 0 && data.countedCash <= 10000000000))
+        && (!('difference' in data) || (data.difference is int && data.difference >= -10000000000 && data.difference <= 10000000000))
+        && data.openedAt is timestamp
+        && (!('closedAt' in data) || data.closedAt is timestamp)
+        && data.status in ['open', 'closed']
+        && isOptionalString(data, 'notes', 0, 500);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users:
+    // - Disabled staff can ONLY `get` their own doc so the UI can show
+    //   "Your account has been disabled" before signing them out.
+    // - Only owners can `list` (prevents cashiers from reading other staff email/pinHash).
+    // - Only owners can create/update users; hard delete is denied to preserve audit trails.
+    match /users/{uid} {
+      allow get: if (isSignedIn() && request.auth.uid == uid) || isOwner();
+      allow list: if isOwner();
+      allow create: if isOwner() && isValidUser(request.resource.data);
+      allow update: if isOwner()
+        && isValidUser(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt']);
+      allow delete: if false;
+    }
+
+    // Products:
+    // - Active users can read catalog and create new products.
+    // - Owners can fully update or delete.
+    // - Cashiers can ONLY adjust stock/updatedAt/soldOutOfStock (e.g. sales/restocks).
+    match /products/{productId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() && isValidProduct(request.resource.data);
+      allow update: if (
+          isOwner()
+          && isValidProduct(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdAt'])
+        ) || (
+          isCashier()
+          && isValidProduct(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['stock', 'updatedAt', 'soldOutOfStock'])
+          && request.resource.data.stock is int
+        );
+      allow delete: if isOwner();
+    }
+
+    // Product Costs:
+    // - Strictly owner-only; cashiers must never read or write cost/margin data.
+    match /productCosts/{productId} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && request.resource.data.keys().size() <= 20;
+    }
+
+    // Sales:
+    // - Owners read all sales; cashiers read only their own.
+    // - Active users create completed sales attributed to themselves.
+    // - Immutable except an owner voiding a completed sale.
+    // - Never deleted.
+    match /sales/{saleId} {
+      allow read: if isOwner() || (isCashier() && resource.data.cashierId == request.auth.uid);
+      allow create: if isActiveUser()
+        && isValidSale(request.resource.data)
+        && request.resource.data.cashierId == request.auth.uid
+        && request.resource.data.status == 'completed'
+        && !('voidedBy' in request.resource.data)
+        && !('voidedAt' in request.resource.data)
+        && !('voidReason' in request.resource.data);
+      allow update: if isOwner()
+        && isValidSale(request.resource.data)
+        && resource.data.status == 'completed'
+        && request.resource.data.status == 'void'
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'voidedBy', 'voidedAt', 'voidReason'])
+        && request.resource.data.voidedBy == request.auth.uid
+        && request.resource.data.voidedAt is timestamp
+        && isValidString(request.resource.data.voidReason, 1, 300);
+      allow delete: if false;
+    }
+
+    // Stock Movements (immutable audit ledger):
+    // - Active users read.
+    // - Owners create any valid movement reason; cashiers only create negative 'sale'
+    //   or positive 'restock' movements.
+    // - Never updated or deleted.
+    match /stockMovements/{movementId} {
+      allow read: if isActiveUser();
+      allow create: if isValidStockMovement(request.resource.data)
+        && request.resource.data.by == request.auth.uid
+        && (
+          isOwner()
+          || (
+            isCashier()
+            && (
+              (request.resource.data.reason == 'sale' && request.resource.data.change < 0)
+              || (request.resource.data.reason == 'restock' && request.resource.data.change > 0)
+            )
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // Daily Summaries (doc ID: yyyy-mm-dd):
+    // - Active users read/create/update (cashiers via writeBatch increment() on checkout,
+    //   owners on void).
+    // - Never deleted.
+    match /dailySummaries/{dayKey} {
+      allow read: if isActiveUser();
+      allow create, update: if isActiveUser()
+        && isValidDayKey(dayKey)
+        && isValidDailySummary(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Shifts:
+    // - Owners read all shifts; cashiers read only their own.
+    // - Active users open their own shift with status 'open'.
+    // - Owners can update shifts (preserving core identity fields);
+    //   cashiers can only update/close their own open shift without altering cashierId/openingCash.
+    // - Never deleted.
+    match /shifts/{shiftId} {
+      allow read: if isOwner() || (isCashier() && resource.data.cashierId == request.auth.uid);
+      allow create: if isActiveUser()
+        && isValidShift(request.resource.data)
+        && request.resource.data.cashierId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow update: if (
+          isOwner()
+          && isValidShift(request.resource.data)
+          && areImmutableFieldsUnchanged(['cashierId', 'tillId', 'openingCash', 'openedAt'])
+        ) || (
+          isCashier()
+          && isValidShift(request.resource.data)
+          && resource.data.cashierId == request.auth.uid
+          && resource.data.status == 'open'
+          && request.resource.data.cashierId == resource.data.cashierId
+          && request.resource.data.openingCash == resource.data.openingCash
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['expectedCash', 'countedCash', 'difference', 'closedAt', 'status', 'notes'])
+        );
+      allow delete: if false;
+    }
+
+    // Settings: active users read, owners write.
+    match /settings/{docId} {
+      allow read: if isActiveUser();
+      allow create, update: if isOwner() && request.resource.data.keys().size() <= 40;
+      allow delete: if isOwner();
+    }
+
+    // Tills: active users read, owners write.
+    match /tills/{tillId} {
+      allow read: if isActiveUser();
+      allow create, update: if isOwner()
+        && isValidTillId(tillId)
+        && request.resource.data.keys().size() <= 20;
+      allow delete: if isOwner();
+    }
+
+    // Default deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

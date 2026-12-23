@@ -1,0 +1,27 @@
+{
+  "name": "dny-wine-hub",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.17.1",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @dny/shared test",
+    "test:rules": "pnpm --filter @dny/firebase test:rules",
+    "emulators": "pnpm --filter @dny/firebase emulators",
+    "seed:emulator": "pnpm --filter @dny/firebase seed:emulator",
+    "backup": "pnpm --filter @dny/firebase exec tsx scripts/backup.ts"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild",
+      "@firebase/util",
+      "protobufjs"
+    ]
+  }
+}

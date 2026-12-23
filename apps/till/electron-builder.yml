@@ -1,0 +1,27 @@
+appId: com.dnywinehub.till
+productName: DNY Wine Hub Till
+copyright: Copyright © 2026 DNY Wine Hub
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: DNY-Wine-Hub-Till-Setup-${version}.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: DNY Wine Hub Till
+  deleteAppDataOnUninstall: false
+mac:
+  target:
+    - dmg
+  category: public.app-category.business
